@@ -1,0 +1,1488 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arrow Survivor - 궁수의 생존</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f0f23 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow:
+                0 0 60px rgba(138, 43, 226, 0.4),
+                0 0 100px rgba(75, 0, 130, 0.3),
+                inset 0 0 60px rgba(255, 255, 255, 0.05);
+        }
+
+        #game-container canvas {
+            display: block;
+        }
+
+        .game-title {
+            position: absolute;
+            top: -60px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            font-size: 2.5rem;
+            font-weight: bold;
+            text-shadow:
+                0 0 20px rgba(255, 215, 0, 0.8),
+                0 0 40px rgba(255, 140, 0, 0.6);
+            letter-spacing: 3px;
+        }
+
+        .controls-info {
+            position: absolute;
+            bottom: -50px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 0.9rem;
+            text-align: center;
+        }
+
+        .controls-info span {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 4px 12px;
+            border-radius: 6px;
+            margin: 0 5px;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="game-container">
+        <div class="game-title">⚔️ ARROW SURVIVOR ⚔️</div>
+        <div class="controls-info">
+            <span>WASD / 화살표</span> 이동 |
+            <span>자동 공격</span> 가장 가까운 적
+        </div>
+    </div>
+
+    <script>
+        // ============================================
+        // ARROW SURVIVOR - Vampire Survivors Style Game
+        // ============================================
+
+        const CONFIG = {
+            GAME_DURATION: 5 * 60 * 1000,
+            MAP_WIDTH: 1600,
+            MAP_HEIGHT: 1200,
+            PLAYER_SPEED: 200,
+            PLAYER_HP: 100,
+            ARROW_SPEED: 500,
+            ARROW_DAMAGE: 1,
+            ARROW_FIRE_RATE: 400,
+            MONSTER_BASE_SPEED: 80,
+            // Monster HPs
+            MONSTER_HP_A: 3,
+            MONSTER_HP_B: 5,
+            MONSTER_HP_C: 10,
+            MONSTER_HP_D: 6, // Ranged
+            MONSTER_HP_F: 100, // Named
+            MONSTER_DAMAGE: 10,
+
+            SPAWN_INTERVAL_START: 1000,
+            SPAWN_INTERVAL_END: 100,
+            MAX_MONSTERS: 300, // Increased for larger map
+
+            MAX_LEVEL: 20,
+            BASE_XP_REQUIRED: 5,
+            XP_INCREMENT: 13,
+            XP_ORB_COLLECT_RADIUS: 60, // Increased slightly
+
+            RANGED_MONSTER_SPAWN_TIME: 2 * 60 * 1000,
+            RANGED_MONSTER_PROJECTILE_SPEED: 200,
+            RANGED_MONSTER_FIRE_RATE: 2000,
+            RANGED_MONSTER_ATTACK_RANGE: 300
+        };
+
+        // Passive types
+        const PASSIVES = {
+            ARROW: {
+                id: 'arrow',
+                name: '🏹 화살 추가',
+                description: '화살 +1발',
+                color: 0x87ceeb
+            },
+            SPEED: {
+                id: 'speed',
+                name: '👟 이동속도',
+                description: '이동속도 +5%',
+                color: 0x44ff44
+            },
+            FIRE_RATE: {
+                id: 'fireRate',
+                name: '⚡ 공격속도',
+                description: '공격속도 +10%',
+                color: 0xffaa00
+            },
+            MAX_HP: {
+                id: 'maxHp',
+                name: '❤️ 최대체력',
+                description: '최대 HP +10',
+                color: 0xff4444
+            },
+            XP_GAIN: {
+                id: 'xpGain',
+                name: '✨ 경험치',
+                description: '경험치 +20%',
+                color: 0xffff00
+            },
+            SPLIT_ARROW: {
+                id: 'splitArrow',
+                name: '🔀 갈래 화살',
+                description: '5% 확률로 튕김 (+4%)',
+                color: 0x00ffff
+            },
+            ARROW_SIZE: {
+                id: 'arrowSize',
+                name: '📏 화살 크기',
+                description: '화살 크기 +5% (+1.5%)',
+                color: 0xff00ff
+            },
+            POISON_ARROW: {
+                id: 'poisonArrow',
+                name: '☠️ 독화살',
+                description: '3% 확률 중독 (+0.5뎀)',
+                color: 0x00ff00
+            }
+        };
+
+        class MainScene extends Phaser.Scene {
+            constructor() {
+                super({ key: 'MainScene' });
+                this.gameTime = 0;
+                this.killCount = 0;
+                this.isGameOver = false;
+                this.isVictory = false;
+                this.lastFireTime = 0;
+                this.lastSpawnTime = 0;
+                this.lastRangedSpawnTime = 0;
+                // Level system
+                this.playerLevel = 1;
+                this.playerXP = 0;
+                // Player stats (can be upgraded)
+                this.arrowCount = 1;
+                this.speedMultiplier = 1.0;
+                this.fireRateMultiplier = 1.0;
+                this.maxHpBonus = 0;
+                this.xpGainMultiplier = 1.0;
+
+                // New Passives
+                this.splitArrowChance = 0; // Starts at 0, +5% first pick, +4% after
+                this.arrowSizeMultiplier = 1.0; // Starts 1.0, +5% first, +1.5% after
+                this.poisonChance = 0; // Starts 0, +3% first
+                this.poisonDamage = 0.5; // Base 0.5, +0.5 per stack
+
+                // Level up UI state
+                this.isLevelUpPaused = false;
+                this.levelUpUI = null;
+            }
+
+            getXPRequired(level) {
+                return CONFIG.BASE_XP_REQUIRED + (level - 1) * CONFIG.XP_INCREMENT;
+            }
+
+            create() {
+                this.createBackground();
+                this.createPlayer();
+
+                // Create groups
+                this.arrows = this.physics.add.group();
+                this.monsters = this.physics.add.group();
+                this.rangedMonsters = this.physics.add.group();
+                this.monsterProjectiles = this.physics.add.group();
+                this.xpOrbs = this.physics.add.group();
+                this.particles = this.add.group();
+
+                // Setup collisions
+                this.physics.add.overlap(this.arrows, this.monsters, this.arrowHitMonster, null, this);
+                this.physics.add.overlap(this.arrows, this.rangedMonsters, this.arrowHitMonster, null, this);
+                this.physics.add.overlap(this.player, this.monsters, this.playerHitMonster, null, this);
+                this.physics.add.overlap(this.player, this.rangedMonsters, this.playerHitMonster, null, this);
+                this.physics.add.overlap(this.player, this.monsterProjectiles, this.playerHitProjectile, null, this);
+                this.physics.add.overlap(this.player, this.xpOrbs, this.collectXPOrb, null, this);
+
+                // Setup controls
+                this.cursors = this.input.keyboard.createCursorKeys();
+                this.wasd = this.input.keyboard.addKeys({
+                    up: Phaser.Input.Keyboard.KeyCodes.W,
+                    down: Phaser.Input.Keyboard.KeyCodes.S,
+                    left: Phaser.Input.Keyboard.KeyCodes.A,
+                    right: Phaser.Input.Keyboard.KeyCodes.D
+                });
+
+                this.createUI();
+                this.gameStartTime = this.time.now;
+            }
+
+            createBackground() {
+                // Set world bounds
+                this.physics.world.setBounds(0, 0, CONFIG.MAP_WIDTH, CONFIG.MAP_HEIGHT);
+
+                const graphics = this.add.graphics();
+
+                // Draw background
+                graphics.fillStyle(0x1a1a2e, 1);
+                graphics.fillRect(0, 0, CONFIG.MAP_WIDTH, CONFIG.MAP_HEIGHT);
+
+                // Draw grid
+                graphics.lineStyle(1, 0x2a2a4e, 0.3);
+                for (let i = 0; i <= CONFIG.MAP_WIDTH; i += 50) {
+                    graphics.lineBetween(i, 0, i, CONFIG.MAP_HEIGHT);
+                }
+                for (let i = 0; i <= CONFIG.MAP_HEIGHT; i += 50) {
+                    graphics.lineBetween(0, i, CONFIG.MAP_WIDTH, i);
+                }
+
+                // Random stars/dust
+                for (let i = 0; i < 200; i++) {
+                    const x = Phaser.Math.Between(0, CONFIG.MAP_WIDTH);
+                    const y = Phaser.Math.Between(0, CONFIG.MAP_HEIGHT);
+                    const size = Phaser.Math.Between(1, 3);
+                    const alpha = Phaser.Math.FloatBetween(0.1, 0.3);
+                    graphics.fillStyle(0x4a4a6a, alpha);
+                    graphics.fillCircle(x, y, size);
+                }
+
+                // Create a texture for background optimization if needed, 
+                // but direct graphics valid for this scale.
+            }
+
+            createPlayer() {
+                const playerGraphics = this.add.graphics();
+
+                playerGraphics.fillStyle(0x4169e1, 1);
+                playerGraphics.fillCircle(20, 20, 18);
+                playerGraphics.fillStyle(0x2e4a8f, 1);
+                playerGraphics.fillTriangle(20, 25, 5, 40, 35, 40);
+                playerGraphics.fillStyle(0x1e3a7f, 1);
+                playerGraphics.fillCircle(20, 15, 10);
+                playerGraphics.fillStyle(0xffdab9, 1);
+                playerGraphics.fillCircle(20, 15, 6);
+                playerGraphics.fillStyle(0x000000, 1);
+                playerGraphics.fillCircle(18, 14, 1.5);
+                playerGraphics.fillCircle(22, 14, 1.5);
+                playerGraphics.lineStyle(3, 0x8b4513, 1);
+                playerGraphics.beginPath();
+                playerGraphics.arc(30, 20, 12, -Math.PI / 2, Math.PI / 2, false);
+                playerGraphics.strokePath();
+                playerGraphics.lineStyle(1, 0xd2b48c, 1);
+                playerGraphics.lineBetween(30, 8, 30, 32);
+
+                playerGraphics.generateTexture('player', 40, 45);
+                playerGraphics.destroy();
+
+                this.player = this.physics.add.sprite(CONFIG.MAP_WIDTH / 2, CONFIG.MAP_HEIGHT / 2, 'player');
+                this.player.setCollideWorldBounds(true);
+                this.player.hp = CONFIG.PLAYER_HP;
+                this.player.maxHp = CONFIG.PLAYER_HP;
+                this.player.setDepth(10);
+                this.player.setScale(0.5); // Reduce size by 50%
+                this.player.body.setCircle(20); // Adjust hitbox (radius of texture is ~20, scaled 0.5 -> 10 visual, need to match)
+                // Actually setBodySize/setOffset might be better, but circle radius on sprite works.
+                // Original texture is 40x45. 
+
+                this.playerGlow = this.add.circle(this.player.x, this.player.y, 30, 0x4169e1, 0.2);
+                this.playerGlow.setDepth(9);
+
+                // Setup Camera
+                this.cameras.main.setBounds(0, 0, CONFIG.MAP_WIDTH, CONFIG.MAP_HEIGHT);
+                this.cameras.main.startFollow(this.player, true, 0.09, 0.09);
+            }
+
+            createUI() {
+                // HP Bar
+                // HP Bar
+                this.add.rectangle(120, 30, 204, 24, 0x333333).setDepth(100).setScrollFactor(0);
+                this.hpBar = this.add.rectangle(120, 30, 200, 20, 0xff4444).setDepth(101).setScrollFactor(0);
+                this.add.text(20, 22, 'HP', {
+                    fontSize: '16px',
+                    fill: '#fff',
+                    fontStyle: 'bold'
+                }).setDepth(102).setScrollFactor(0);
+
+                // XP Bar
+                this.add.rectangle(120, 55, 204, 16, 0x333333).setDepth(100).setScrollFactor(0);
+                this.xpBar = this.add.rectangle(20, 55, 0, 12, 0xffff00).setDepth(101).setScrollFactor(0);
+                this.xpBar.setOrigin(0, 0.5).setScrollFactor(0);
+
+                this.levelText = this.add.text(20, 55, 'LV 1', {
+                    fontSize: '12px',
+                    fill: '#ffd700',
+                    fontStyle: 'bold'
+                }).setOrigin(0, 0.5).setDepth(102).setScrollFactor(0);
+
+                // Timer
+                this.timerText = this.add.text(400, 25, '05:00', {
+                    fontSize: '32px',
+                    fill: '#ffd700',
+                    fontStyle: 'bold',
+                    stroke: '#000',
+                    strokeThickness: 4
+                }).setOrigin(0.5).setDepth(100).setScrollFactor(0);
+
+                // Kill count
+                this.killText = this.add.text(780, 25, 'KILLS: 0', {
+                    fontSize: '20px',
+                    fill: '#ff6b6b',
+                    fontStyle: 'bold',
+                    stroke: '#000',
+                    strokeThickness: 3
+                }).setOrigin(1, 0.5).setDepth(100).setScrollFactor(0);
+
+                // Arrow count
+                this.arrowCountText = this.add.text(780, 55, '🏹 x1', {
+                    fontSize: '16px',
+                    fill: '#87ceeb',
+                    fontStyle: 'bold',
+                    stroke: '#000',
+                    strokeThickness: 2
+                }).setOrigin(1, 0.5).setDepth(100).setScrollFactor(0);
+
+                // Wave intensity
+                this.waveText = this.add.text(400, 580, 'WAVE INTENSITY: 1x', {
+                    fontSize: '16px',
+                    fill: '#aaa',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(100).setScrollFactor(0);
+            }
+
+            update(time, delta) {
+                if (this.isGameOver || this.isVictory || this.isLevelUpPaused) return;
+
+                this.gameTime = time - this.gameStartTime;
+
+                if (this.gameTime >= CONFIG.GAME_DURATION) {
+                    this.victory();
+                    return;
+                }
+
+                this.updateUI();
+                this.handlePlayerMovement();
+
+                this.playerGlow.x = this.player.x;
+                this.playerGlow.y = this.player.y;
+
+                this.autoFireArrows(time);
+                this.spawnMonsters(time);
+                this.spawnRangedMonsters(time);
+                this.updateMonsters();
+                this.updateRangedMonsters(time);
+                this.cleanupArrows();
+                this.cleanupProjectiles();
+            }
+
+            updateUI() {
+                const remainingTime = Math.max(0, CONFIG.GAME_DURATION - this.gameTime);
+                const minutes = Math.floor(remainingTime / 60000);
+                const seconds = Math.floor((remainingTime % 60000) / 1000);
+                this.timerText.setText(`${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`);
+
+                // Color timer when ranged monsters active
+                if (this.gameTime >= CONFIG.RANGED_MONSTER_SPAWN_TIME) {
+                    this.timerText.setFill('#ff6600');
+                }
+
+                const currentMaxHp = CONFIG.PLAYER_HP + this.maxHpBonus;
+                const hpPercent = this.player.hp / currentMaxHp;
+                this.hpBar.setScale(Math.min(hpPercent, 1), 1);
+                this.hpBar.x = 120 - (100 * (1 - Math.min(hpPercent, 1)));
+
+                if (hpPercent > 0.6) {
+                    this.hpBar.setFillStyle(0x44ff44);
+                } else if (hpPercent > 0.3) {
+                    this.hpBar.setFillStyle(0xffff44);
+                } else {
+                    this.hpBar.setFillStyle(0xff4444);
+                }
+
+                const xpRequired = this.getXPRequired(this.playerLevel);
+                const xpPercent = this.playerLevel >= CONFIG.MAX_LEVEL ? 1 : this.playerXP / xpRequired;
+                this.xpBar.setScale(xpPercent * 200, 1);
+
+                this.levelText.setText(`LV ${this.playerLevel}`);
+                this.killText.setText(`KILLS: ${this.killCount}`);
+                this.arrowCountText.setText(`🏹 x${this.arrowCount}`);
+
+                const intensity = this.getSpawnIntensity();
+                this.waveText.setText(`WAVE INTENSITY: ${intensity.toFixed(1)}x`);
+
+                if (intensity > 8) {
+                    this.waveText.setFill('#ff0000');
+                } else if (intensity > 5) {
+                    this.waveText.setFill('#ff6600');
+                } else if (intensity > 3) {
+                    this.waveText.setFill('#ffcc00');
+                } else {
+                    this.waveText.setFill('#aaaaaa');
+                }
+            }
+
+            handlePlayerMovement() {
+                let vx = 0;
+                let vy = 0;
+
+                if (this.cursors.left.isDown || this.wasd.left.isDown) vx = -1;
+                if (this.cursors.right.isDown || this.wasd.right.isDown) vx = 1;
+                if (this.cursors.up.isDown || this.wasd.up.isDown) vy = -1;
+                if (this.cursors.down.isDown || this.wasd.down.isDown) vy = 1;
+
+                if (vx !== 0 && vy !== 0) {
+                    vx *= 0.707;
+                    vy *= 0.707;
+                }
+
+                const speed = CONFIG.PLAYER_SPEED * this.speedMultiplier;
+                this.player.setVelocity(vx * speed, vy * speed);
+
+                if (vx > 0) this.player.setFlipX(false);
+                if (vx < 0) this.player.setFlipX(true);
+            }
+
+            autoFireArrows(time) {
+                // Fire rate increases as multiplier increases (e.g., 1.5x speed = interval / 1.5)
+                const fireRate = CONFIG.ARROW_FIRE_RATE / this.fireRateMultiplier;
+                if (time - this.lastFireTime < fireRate) return;
+
+                const allMonsters = [...this.monsters.getChildren(), ...this.rangedMonsters.getChildren()];
+                if (allMonsters.length === 0) return;
+
+                let nearestMonster = null;
+                let nearestDist = Infinity;
+
+                allMonsters.forEach(monster => {
+                    const dist = Phaser.Math.Distance.Between(
+                        this.player.x, this.player.y,
+                        monster.x, monster.y
+                    );
+                    if (dist < nearestDist) {
+                        nearestDist = dist;
+                        nearestMonster = monster;
+                    }
+                });
+
+                if (nearestMonster) {
+                    this.fireArrows(nearestMonster);
+                    this.lastFireTime = time;
+                }
+            }
+
+            fireArrows(target) {
+                const baseAngle = Phaser.Math.Angle.Between(
+                    this.player.x, this.player.y,
+                    target.x, target.y
+                );
+
+                if (!this.textures.exists('arrow')) {
+                    const arrowGraphics = this.add.graphics();
+                    arrowGraphics.fillStyle(0x8b4513, 1);
+                    arrowGraphics.fillRect(0, 3, 20, 2);
+                    arrowGraphics.fillStyle(0xc0c0c0, 1);
+                    arrowGraphics.fillTriangle(20, 4, 28, 4, 20, 0);
+                    arrowGraphics.fillTriangle(20, 4, 28, 4, 20, 8);
+                    arrowGraphics.fillStyle(0xff4444, 1);
+                    arrowGraphics.fillTriangle(0, 4, 5, 0, 5, 4);
+                    arrowGraphics.fillTriangle(0, 4, 5, 8, 5, 4);
+                    arrowGraphics.generateTexture('arrow', 30, 8);
+                    arrowGraphics.destroy();
+                }
+
+                const arrowCount = this.arrowCount;
+                const maxSpreadAngle = Math.PI / 2;
+                const spreadAngle = arrowCount > 1 ? (arrowCount - 1) * (maxSpreadAngle / (CONFIG.MAX_LEVEL - 1)) : 0;
+
+                for (let i = 0; i < arrowCount; i++) {
+                    let angle;
+                    if (arrowCount === 1) {
+                        angle = baseAngle;
+                    } else {
+                        const offset = (i / (arrowCount - 1)) - 0.5;
+                        angle = baseAngle + (offset * spreadAngle);
+                    }
+
+                    const arrow = this.arrows.create(this.player.x, this.player.y, 'arrow');
+                    arrow.damage = CONFIG.ARROW_DAMAGE; // Base damage 1
+                    arrow.isSplit = false; // Track if it's already a split arrow
+                    arrow.setDepth(5);
+                    arrow.setRotation(angle);
+                    arrow.setScale(this.arrowSizeMultiplier); // Apply size increase
+
+                    // Adjust hitbox for size
+                    if (this.arrowSizeMultiplier > 1) {
+                        const size = 8 * this.arrowSizeMultiplier;
+                        arrow.body.setCircle(size / 2);
+                    }
+
+                    arrow.setVelocity(
+                        Math.cos(angle) * CONFIG.ARROW_SPEED,
+                        Math.sin(angle) * CONFIG.ARROW_SPEED
+                    );
+
+                    this.createArrowTrail(arrow);
+                }
+            }
+
+            createArrowTrail(arrow) {
+                const trail = this.add.circle(arrow.x, arrow.y, 3, 0xffff00, 0.5);
+                trail.setDepth(4);
+                this.tweens.add({
+                    targets: trail,
+                    alpha: 0,
+                    scale: 0,
+                    duration: 200,
+                    onComplete: () => trail.destroy()
+                });
+            }
+
+            getSpawnIntensity() {
+                return 1 + (this.gameTime / CONFIG.GAME_DURATION) * 9;
+            }
+
+            getSpawnInterval() {
+                const progress = this.gameTime / CONFIG.GAME_DURATION;
+                return CONFIG.SPAWN_INTERVAL_START -
+                    (CONFIG.SPAWN_INTERVAL_START - CONFIG.SPAWN_INTERVAL_END) * progress;
+            }
+
+            spawnMonsters(time) {
+                const spawnInterval = this.getSpawnInterval();
+
+                if (time - this.lastSpawnTime < spawnInterval) return;
+                if (this.monsters.getChildren().length >= CONFIG.MAX_MONSTERS) return;
+
+                this.lastSpawnTime = time;
+
+                const intensity = this.getSpawnIntensity();
+                const spawnCount = Math.floor(1 + intensity / 2);
+
+                for (let i = 0; i < spawnCount; i++) {
+                    this.spawnMonster();
+                }
+            }
+
+            spawnMonster() {
+                let x, y;
+                const side = Phaser.Math.Between(0, 3);
+
+                // Spawn slightly outside map bounds
+                const padding = 50;
+                switch (side) {
+                    case 0: x = Phaser.Math.Between(0, CONFIG.MAP_WIDTH); y = -padding; break;
+                    case 1: x = CONFIG.MAP_WIDTH + padding; y = Phaser.Math.Between(0, CONFIG.MAP_HEIGHT); break;
+                    case 2: x = Phaser.Math.Between(0, CONFIG.MAP_WIDTH); y = CONFIG.MAP_HEIGHT + padding; break;
+                    case 3: x = -padding; y = Phaser.Math.Between(0, CONFIG.MAP_HEIGHT); break;
+                }
+
+                const monsterGraphics = this.add.graphics();
+                // Monster types: 0=A(Weak), 1=B(Medium), 2=C(Strong), 3=F(Boss)
+                const rand = Math.random() * 100;
+                let monsterType = 0;
+                let color, size, hp, name;
+
+                if (rand < 60) {
+                    monsterType = 0; // A: Weak
+                    color = 0x4a7c4a; size = 12; hp = CONFIG.MONSTER_HP_A; name = 'A';
+                } else if (rand < 85) {
+                    monsterType = 1; // B: Medium
+                    color = 0x6b4a6b; size = 15; hp = CONFIG.MONSTER_HP_B; name = 'B';
+                } else if (rand < 99) {
+                    monsterType = 2; // C: Strong
+                    color = 0x8b0000; size = 18; hp = CONFIG.MONSTER_HP_C; name = 'C';
+                } else {
+                    monsterType = 3; // F: Boss (1%)
+                    color = 0xffd700; size = 30; hp = CONFIG.MONSTER_HP_F; name = 'F';
+                }
+
+                monsterGraphics.fillStyle(color, 1);
+                monsterGraphics.fillCircle(size, size, size);
+
+                // Eyes
+                monsterGraphics.fillStyle(0xff0000, 1);
+                monsterGraphics.fillCircle(size - 4, size - 3, 3);
+                monsterGraphics.fillCircle(size + 4, size - 3, 3);
+
+                // Name
+                // monsterGraphics.generateTexture will center it hopefully
+
+                const textureKey = `monster_${name}_${Date.now()}_${Phaser.Math.Between(0, 9999)}`;
+                monsterGraphics.generateTexture(textureKey, size * 2, size * 2);
+                monsterGraphics.destroy();
+
+                const monster = this.monsters.create(x, y, textureKey);
+                monster.setDepth(5);
+                monster.hp = hp;
+                monster.maxHp = hp;
+                monster.damage = CONFIG.MONSTER_DAMAGE;
+                monster.speed = CONFIG.MONSTER_BASE_SPEED * (0.8 + monsterType * 0.1);
+                monster.lastDamageTime = 0;
+                monster.isRanged = false;
+                monster.poisonStacks = []; // Array of {endTime, damage}
+
+                if (monsterType === 3) {
+                    monster.speed *= 0.5; // Boss moves slower
+                }
+
+                this.tweens.add({
+                    targets: monster,
+                    scaleY: 1.1,
+                    duration: 300 + Phaser.Math.Between(0, 200),
+                    yoyo: true,
+                    repeat: -1,
+                    ease: 'Sine.easeInOut'
+                });
+            }
+
+            // Ranged monster spawning (after 2 minutes = 3 min remaining)
+            spawnRangedMonsters(time) {
+                if (this.gameTime < CONFIG.RANGED_MONSTER_SPAWN_TIME) return;
+
+                // Spawn at 1/3 the rate of regular monsters
+                const spawnInterval = this.getSpawnInterval() * 3;
+
+                if (time - this.lastRangedSpawnTime < spawnInterval) return;
+                if (this.rangedMonsters.getChildren().length >= 30) return;
+
+                this.lastRangedSpawnTime = time;
+                this.spawnRangedMonster();
+            }
+
+            spawnRangedMonster() {
+                let x, y;
+                const side = Phaser.Math.Between(0, 3);
+
+                switch (side) {
+                    case 0: x = Phaser.Math.Between(0, 800); y = -30; break;
+                    case 1: x = 830; y = Phaser.Math.Between(0, 600); break;
+                    case 2: x = Phaser.Math.Between(0, 800); y = 630; break;
+                    case 3: x = -30; y = Phaser.Math.Between(0, 600); break;
+                }
+
+                const monsterGraphics = this.add.graphics();
+
+                // Purple ranged monster with staff
+                monsterGraphics.fillStyle(0x9932cc, 1);
+                monsterGraphics.fillCircle(20, 20, 14);
+
+                // Magical aura
+                monsterGraphics.lineStyle(2, 0xff00ff, 0.5);
+                monsterGraphics.strokeCircle(20, 20, 18);
+
+                // Eyes (glowing purple)
+                monsterGraphics.fillStyle(0xff00ff, 1);
+                monsterGraphics.fillCircle(16, 17, 3);
+                monsterGraphics.fillCircle(24, 17, 3);
+
+                // Staff
+                monsterGraphics.lineStyle(2, 0x8b4513, 1);
+                monsterGraphics.lineBetween(32, 10, 32, 35);
+                monsterGraphics.fillStyle(0xff00ff, 1);
+                monsterGraphics.fillCircle(32, 8, 4);
+
+                const textureKey = `ranged_monster_${Date.now()}_${Phaser.Math.Between(0, 9999)}`;
+                monsterGraphics.generateTexture(textureKey, 40, 40);
+                monsterGraphics.destroy();
+
+                const monster = this.rangedMonsters.create(x, y, textureKey);
+                monster.setDepth(5);
+                monster.hp = CONFIG.MONSTER_HP_D; // Fixed HP for ranged
+                monster.maxHp = CONFIG.MONSTER_HP_D;
+                monster.damage = CONFIG.MONSTER_DAMAGE;
+                monster.speed = CONFIG.MONSTER_BASE_SPEED * 0.6; // Slower
+                monster.lastDamageTime = 0;
+                monster.lastFireTime = 0;
+                monster.isRanged = true;
+                monster.poisonStacks = [];
+
+                this.tweens.add({
+                    targets: monster,
+                    scale: 1.1,
+                    duration: 500,
+                    yoyo: true,
+                    repeat: -1,
+                    ease: 'Sine.easeInOut'
+                });
+            }
+
+            updateMonsters() {
+                const time = this.time.now;
+                const allMonsters = [...this.monsters.getChildren(), ...this.rangedMonsters.getChildren()];
+
+                allMonsters.forEach(monster => {
+                    const angle = Phaser.Math.Angle.Between(
+                        monster.x, monster.y,
+                        this.player.x, this.player.y
+                    );
+
+                    monster.setVelocity(
+                        Math.cos(angle) * monster.speed,
+                        Math.sin(angle) * monster.speed
+                    );
+
+                    monster.setFlipX(Math.cos(angle) < 0);
+
+                    // Handle Poison
+                    if (monster.poisonStacks && monster.poisonStacks.length > 0) {
+                        // Filter out expired stacks
+                        monster.poisonStacks = monster.poisonStacks.filter(stack => stack.endTime > time);
+
+                        // Apply damage for each stack if interval reached
+                        monster.poisonStacks.forEach(stack => {
+                            if (time >= stack.nextTick) {
+                                monster.hp -= stack.damage;
+                                stack.nextTick += 500; // 0.5s interval
+                                this.createDamageNumber(monster.x, monster.y, stack.damage, 0x00ff00);
+                            }
+                        });
+
+                        // Tint green if poisoned
+                        if (monster.poisonStacks.length > 0) {
+                            monster.setTint(0x00ff00);
+                        } else {
+                            monster.clearTint();
+                        }
+
+                        if (monster.hp <= 0) {
+                            this.killMonster(monster);
+                        }
+                    }
+                });
+            }
+
+            createDamageNumber(x, y, damage, color = 0xffffff) {
+                const text = this.add.text(x, y - 20, damage.toFixed(1), {
+                    fontSize: '14px',
+                    fill: '#' + color.toString(16).padStart(6, '0'),
+                    stroke: '#000',
+                    strokeThickness: 2
+                }).setOrigin(0.5);
+
+                this.tweens.add({
+                    targets: text,
+                    y: y - 50,
+                    alpha: 0,
+                    duration: 800,
+                    onComplete: () => text.destroy()
+                });
+            }
+
+            updateRangedMonsters(time) {
+                this.rangedMonsters.getChildren().forEach(monster => {
+                    const dist = Phaser.Math.Distance.Between(
+                        monster.x, monster.y,
+                        this.player.x, this.player.y
+                    );
+
+                    // Move towards player but keep distance
+                    if (dist > CONFIG.RANGED_MONSTER_ATTACK_RANGE) {
+                        const angle = Phaser.Math.Angle.Between(
+                            monster.x, monster.y,
+                            this.player.x, this.player.y
+                        );
+                        monster.setVelocity(
+                            Math.cos(angle) * monster.speed,
+                            Math.sin(angle) * monster.speed
+                        );
+                        monster.setFlipX(Math.cos(angle) < 0);
+                    } else {
+                        // Stop and shoot
+                        monster.setVelocity(0, 0);
+
+                        // Fire projectile
+                        if (time - monster.lastFireTime > CONFIG.RANGED_MONSTER_FIRE_RATE) {
+                            this.fireMonsterProjectile(monster);
+                            monster.lastFireTime = time;
+                        }
+                    }
+                });
+            }
+
+            fireMonsterProjectile(monster) {
+                if (!this.textures.exists('monsterProjectile')) {
+                    const projGraphics = this.add.graphics();
+                    projGraphics.fillStyle(0xff00ff, 1);
+                    projGraphics.fillCircle(8, 8, 6);
+                    projGraphics.fillStyle(0xffffff, 0.8);
+                    projGraphics.fillCircle(6, 6, 2);
+                    projGraphics.generateTexture('monsterProjectile', 16, 16);
+                    projGraphics.destroy();
+                }
+
+                const angle = Phaser.Math.Angle.Between(
+                    monster.x, monster.y,
+                    this.player.x, this.player.y
+                );
+
+                const projectile = this.monsterProjectiles.create(monster.x, monster.y, 'monsterProjectile');
+                projectile.setDepth(5);
+                projectile.setVelocity(
+                    Math.cos(angle) * CONFIG.RANGED_MONSTER_PROJECTILE_SPEED,
+                    Math.sin(angle) * CONFIG.RANGED_MONSTER_PROJECTILE_SPEED
+                );
+                projectile.damage = 15;
+
+                // Trail effect
+                this.tweens.add({
+                    targets: projectile,
+                    scale: 1.3,
+                    duration: 200,
+                    yoyo: true,
+                    repeat: -1
+                });
+            }
+
+            playerHitProjectile(player, projectile) {
+                player.hp -= projectile.damage;
+
+                this.createHitEffect(player.x, player.y);
+
+                player.setTint(0xff00ff);
+                this.time.delayedCall(100, () => {
+                    player.clearTint();
+                });
+
+                this.cameras.main.shake(100, 0.01);
+                this.cameras.main.flash(100, 255, 0, 255, true);
+
+                projectile.destroy();
+
+                if (player.hp <= 0) {
+                    this.gameOver();
+                }
+            }
+
+            arrowHitMonster(arrow, monster) {
+                this.createHitEffect(monster.x, monster.y);
+                this.createDamageNumber(monster.x, monster.y, arrow.damage, 0xffffff);
+
+                monster.hp -= arrow.damage;
+
+                monster.setTint(0xffffff);
+                this.time.delayedCall(50, () => {
+                    if (monster.active) {
+                        if (monster.poisonStacks?.length > 0) {
+                            monster.setTint(0x00ff00);
+                        } else {
+                            monster.clearTint();
+                        }
+                    }
+                });
+
+                // Poison Logic
+                if (Math.random() < this.poisonChance) {
+                    // Initialize if missing
+                    if (!monster.poisonStacks) monster.poisonStacks = [];
+
+                    if (monster.poisonStacks.length < 3) {
+                        monster.poisonStacks.push({
+                            damage: this.poisonDamage,
+                            endTime: this.time.now + 3000,
+                            nextTick: this.time.now + 500
+                        });
+                    }
+                }
+
+                // Split Arrow Logic
+                if (!arrow.isSplit && Math.random() < this.splitArrowChance) {
+                    // Find nearby monsters (range 200)
+                    const range = 200;
+                    const others = [...this.monsters.getChildren(), ...this.rangedMonsters.getChildren()]
+                        .filter(m => m !== monster && Phaser.Math.Distance.Between(monster.x, monster.y, m.x, m.y) <= range);
+
+                    if (others.length > 0) {
+                        // Pick random or nearest? Let's pick random up to 2
+                        const targets = Phaser.Utils.Array.Shuffle(others).slice(0, 2);
+                        targets.forEach(target => {
+                            const angle = Phaser.Math.Angle.Between(monster.x, monster.y, target.x, target.y);
+
+                            const newArrow = this.arrows.create(monster.x, monster.y, 'arrow');
+                            newArrow.setDepth(5);
+                            newArrow.setRotation(angle);
+                            newArrow.setVelocity(
+                                Math.cos(angle) * CONFIG.ARROW_SPEED,
+                                Math.sin(angle) * CONFIG.ARROW_SPEED
+                            );
+                            newArrow.damage = arrow.damage;
+                            newArrow.isSplit = true; // No infinite splitting
+                            newArrow.setScale(arrow.scale);
+                        });
+                    }
+                }
+
+                arrow.destroy();
+
+                if (monster.hp <= 0) {
+                    this.killMonster(monster);
+                }
+            }
+
+            createHitEffect(x, y) {
+                for (let i = 0; i < 5; i++) {
+                    const spark = this.add.circle(
+                        x + Phaser.Math.Between(-10, 10),
+                        y + Phaser.Math.Between(-10, 10),
+                        Phaser.Math.Between(2, 4),
+                        0xffff00,
+                        1
+                    );
+                    spark.setDepth(15);
+
+                    this.tweens.add({
+                        targets: spark,
+                        alpha: 0,
+                        scale: 2,
+                        duration: 200,
+                        onComplete: () => spark.destroy()
+                    });
+                }
+            }
+
+            killMonster(monster) {
+                const deathX = monster.x;
+                const deathY = monster.y;
+
+                this.createDeathEffect(deathX, deathY);
+                this.spawnXPOrb(deathX, deathY);
+
+                this.killCount++;
+                this.cameras.main.shake(50, 0.002);
+
+                monster.destroy();
+            }
+
+            spawnXPOrb(x, y) {
+                if (!this.textures.exists('xpOrb')) {
+                    const orbGraphics = this.add.graphics();
+                    orbGraphics.fillStyle(0xffff00, 0.3);
+                    orbGraphics.fillCircle(10, 10, 10);
+                    orbGraphics.fillStyle(0xffff00, 0.8);
+                    orbGraphics.fillCircle(10, 10, 6);
+                    orbGraphics.fillStyle(0xffffff, 1);
+                    orbGraphics.fillCircle(8, 8, 2);
+                    orbGraphics.generateTexture('xpOrb', 20, 20);
+                    orbGraphics.destroy();
+                }
+
+                const orb = this.xpOrbs.create(x, y, 'xpOrb');
+                orb.setDepth(4);
+                orb.xpValue = 1;
+
+                this.tweens.add({
+                    targets: orb,
+                    y: orb.y - 5,
+                    duration: 500,
+                    yoyo: true,
+                    repeat: -1,
+                    ease: 'Sine.easeInOut'
+                });
+
+                this.tweens.add({
+                    targets: orb,
+                    scale: 1.2,
+                    duration: 300,
+                    yoyo: true,
+                    repeat: -1,
+                    ease: 'Sine.easeInOut'
+                });
+            }
+
+            collectXPOrb(player, orb) {
+                const xpGained = Math.floor(orb.xpValue * this.xpGainMultiplier);
+                this.playerXP += xpGained;
+
+                this.createXPCollectEffect(orb.x, orb.y);
+                orb.destroy();
+
+                this.checkLevelUp();
+            }
+
+            createXPCollectEffect(x, y) {
+                for (let i = 0; i < 3; i++) {
+                    const spark = this.add.circle(
+                        x + Phaser.Math.Between(-5, 5),
+                        y + Phaser.Math.Between(-5, 5),
+                        Phaser.Math.Between(2, 4),
+                        0xffff00,
+                        1
+                    );
+                    spark.setDepth(15);
+
+                    this.tweens.add({
+                        targets: spark,
+                        y: spark.y - 20,
+                        alpha: 0,
+                        scale: 0.5,
+                        duration: 300,
+                        onComplete: () => spark.destroy()
+                    });
+                }
+            }
+
+            checkLevelUp() {
+                if (this.playerLevel >= CONFIG.MAX_LEVEL) return;
+
+                const xpRequired = this.getXPRequired(this.playerLevel);
+
+                if (this.playerXP >= xpRequired) {
+                    this.playerXP -= xpRequired;
+                    this.playerLevel++;
+
+                    // Show level up choice UI
+                    this.showLevelUpChoice();
+                }
+            }
+
+            showLevelUpChoice() {
+                this.isLevelUpPaused = true;
+                this.physics.pause();
+
+                // Darken background
+                const overlay = this.add.rectangle(400, 300, 800, 600, 0x000000, 0.7);
+                overlay.setDepth(150);
+
+                // Level up title
+                const title = this.add.text(400, 80, `🎉 LEVEL UP! LV${this.playerLevel} 🎉`, {
+                    fontSize: '36px',
+                    fill: '#ffd700',
+                    fontStyle: 'bold',
+                    stroke: '#000',
+                    strokeThickness: 4
+                }).setOrigin(0.5).setDepth(151);
+
+                const subtitle = this.add.text(400, 120, '패시브를 선택하세요', {
+                    fontSize: '20px',
+                    fill: '#fff',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(151);
+
+                // Get 3 random passives
+                const passiveKeys = Object.keys(PASSIVES);
+                const shuffled = Phaser.Utils.Array.Shuffle([...passiveKeys]);
+                const choices = shuffled.slice(0, 3);
+
+                this.levelUpUI = [overlay, title, subtitle];
+
+                // Create 3 choice boxes
+                const boxWidth = 180;
+                const boxHeight = 300;
+                const startX = 400 - boxWidth - 40;
+
+                choices.forEach((passiveKey, index) => {
+                    const passive = PASSIVES[passiveKey];
+                    const x = startX + index * (boxWidth + 40);
+                    const y = 320;
+
+                    // Box background
+                    const box = this.add.rectangle(x, y, boxWidth, boxHeight, 0x1a1a2e, 0.95);
+                    box.setStrokeStyle(3, passive.color);
+                    box.setDepth(152);
+                    box.setInteractive();
+
+                    // Hover effect
+                    box.on('pointerover', () => {
+                        box.setScale(1.05);
+                        box.setStrokeStyle(4, 0xffffff);
+                    });
+                    box.on('pointerout', () => {
+                        box.setScale(1);
+                        box.setStrokeStyle(3, passive.color);
+                    });
+
+                    // Click to select
+                    box.on('pointerdown', () => {
+                        this.selectPassive(passive);
+                    });
+
+                    // Icon
+                    const icon = this.add.text(x, y - 80, passive.name.split(' ')[0], {
+                        fontSize: '48px'
+                    }).setOrigin(0.5).setDepth(153);
+
+                    // Name
+                    const name = this.add.text(x, y, passive.name.split(' ').slice(1).join(' '), {
+                        fontSize: '22px',
+                        fill: '#fff',
+                        fontStyle: 'bold'
+                    }).setOrigin(0.5).setDepth(153);
+
+                    // Description
+                    const desc = this.add.text(x, y + 50, passive.description, {
+                        fontSize: '16px',
+                        fill: '#aaa'
+                    }).setOrigin(0.5).setDepth(153);
+
+                    // Current value (if applicable)
+                    let currentText = '';
+                    switch (passive.id) {
+                        case 'arrow':
+                            currentText = `현재: ${this.arrowCount}발`;
+                            break;
+                        case 'speed':
+                            currentText = `현재: ${Math.round(this.speedMultiplier * 100)}%`;
+                            break;
+                        case 'fireRate':
+                            currentText = `현재: ${Math.round(this.fireRateMultiplier * 100)}%`;
+                            break;
+                        case 'maxHp':
+                            currentText = `현재: ${CONFIG.PLAYER_HP + this.maxHpBonus}`;
+                            break;
+                        case 'xpGain':
+                            currentText = `현재: ${Math.round(this.xpGainMultiplier * 100)}%`;
+                            break;
+                        case 'splitArrow':
+                            currentText = `확률: ${Math.round(this.splitArrowChance * 100)}%`;
+                            break;
+                        case 'arrowSize':
+                            currentText = `크기: ${Math.round(this.arrowSizeMultiplier * 100)}%`;
+                            break;
+                        case 'poisonArrow':
+                            currentText = `확률/${Math.round(this.poisonChance * 100)}% 뎀/${this.poisonDamage}`;
+                            break;
+                    }
+
+                    const current = this.add.text(x, y + 90, currentText, {
+                        fontSize: '14px',
+                        fill: '#888'
+                    }).setOrigin(0.5).setDepth(153);
+
+                    this.levelUpUI.push(box, icon, name, desc, current);
+                });
+            }
+
+            selectPassive(passive) {
+                // Apply passive effect
+                switch (passive.id) {
+                    case 'arrow':
+                        this.arrowCount++;
+                        break;
+                    case 'speed':
+                        this.speedMultiplier += 0.05;
+                        break;
+                    case 'fireRate':
+                        this.fireRateMultiplier += 0.1; // 10% faster (multiplier increases)
+                        break;
+                    case 'maxHp':
+                        this.maxHpBonus += 10;
+                        this.player.hp += 10; // Also heal 10
+                        this.player.maxHp = CONFIG.PLAYER_HP + this.maxHpBonus;
+                        break;
+                    case 'xpGain':
+                        this.xpGainMultiplier += 0.2;
+                        break;
+                    case 'splitArrow':
+                        if (this.splitArrowChance === 0) this.splitArrowChance = 0.05;
+                        else this.splitArrowChance += 0.04;
+                        break;
+                    case 'arrowSize':
+                        if (this.arrowSizeMultiplier === 1.0) this.arrowSizeMultiplier = 1.05;
+                        else this.arrowSizeMultiplier += 0.015;
+                        break;
+                    case 'poisonArrow':
+                        if (this.poisonChance === 0) this.poisonChance = 0.03;
+                        else this.poisonDamage += 0.5;
+                        break;
+                }
+
+                // Show selection effect
+                this.showPassiveSelectedEffect(passive);
+
+                // Clean up UI
+                this.levelUpUI.forEach(element => element.destroy());
+                this.levelUpUI = null;
+
+                // Resume game
+                this.isLevelUpPaused = false;
+                this.physics.resume();
+
+                // Check if there's another level up pending
+                this.time.delayedCall(100, () => {
+                    this.checkLevelUp();
+                });
+            }
+
+            showPassiveSelectedEffect(passive) {
+                const text = this.add.text(this.player.x, this.player.y - 50,
+                    `${passive.name}!`, {
+                    fontSize: '20px',
+                    fill: '#' + passive.color.toString(16).padStart(6, '0'),
+                    fontStyle: 'bold',
+                    stroke: '#000',
+                    strokeThickness: 3
+                }).setOrigin(0.5).setDepth(100);
+
+                this.tweens.add({
+                    targets: text,
+                    y: text.y - 30,
+                    alpha: 0,
+                    duration: 1000,
+                    onComplete: () => text.destroy()
+                });
+
+                // Flash player with passive color
+                this.player.setTint(passive.color);
+                this.time.delayedCall(200, () => {
+                    this.player.clearTint();
+                });
+
+                // Ring effect
+                const ring = this.add.circle(this.player.x, this.player.y, 30, passive.color, 0.5);
+                ring.setDepth(11);
+                this.tweens.add({
+                    targets: ring,
+                    scale: 3,
+                    alpha: 0,
+                    duration: 500,
+                    onComplete: () => ring.destroy()
+                });
+            }
+
+            createDeathEffect(x, y) {
+                for (let i = 0; i < 8; i++) {
+                    const angle = (i / 8) * Math.PI * 2;
+                    const distance = Phaser.Math.Between(10, 30);
+
+                    const particle = this.add.circle(
+                        x + Math.cos(angle) * distance,
+                        y + Math.sin(angle) * distance,
+                        Phaser.Math.Between(3, 6),
+                        0x8b0000,
+                        0.8
+                    );
+                    particle.setDepth(3);
+
+                    this.tweens.add({
+                        targets: particle,
+                        alpha: 0,
+                        scale: 0.5,
+                        duration: 500,
+                        onComplete: () => particle.destroy()
+                    });
+                }
+
+                const skull = this.add.text(x, y, '💀', { fontSize: '24px' }).setOrigin(0.5);
+                skull.setDepth(15);
+
+                this.tweens.add({
+                    targets: skull,
+                    y: y - 30,
+                    alpha: 0,
+                    duration: 500,
+                    onComplete: () => skull.destroy()
+                });
+            }
+
+            playerHitMonster(player, monster) {
+                const time = this.time.now;
+
+                if (time - monster.lastDamageTime < 500) return;
+                monster.lastDamageTime = time;
+
+                player.hp -= monster.damage;
+
+                player.setTint(0xff0000);
+                this.time.delayedCall(100, () => {
+                    player.clearTint();
+                });
+
+                this.cameras.main.shake(100, 0.01);
+                this.cameras.main.flash(100, 255, 0, 0, true);
+
+                if (player.hp <= 0) {
+                    this.gameOver();
+                }
+            }
+
+            cleanupArrows() {
+                this.arrows.getChildren().forEach(arrow => {
+                    if (arrow.x < -50 || arrow.x > 850 ||
+                        arrow.y < -50 || arrow.y > 650) {
+                        arrow.destroy();
+                    }
+                });
+            }
+
+            cleanupProjectiles() {
+                this.monsterProjectiles.getChildren().forEach(proj => {
+                    if (proj.x < -50 || proj.x > 850 ||
+                        proj.y < -50 || proj.y > 650) {
+                        proj.destroy();
+                    }
+                });
+            }
+
+            gameOver() {
+                this.isGameOver = true;
+                this.physics.pause();
+
+                const overlay = this.add.rectangle(400, 300, 800, 600, 0x000000, 0.7);
+                overlay.setDepth(200);
+
+                this.add.text(400, 200, 'GAME OVER', {
+                    fontSize: '64px',
+                    fill: '#ff0000',
+                    fontStyle: 'bold',
+                    stroke: '#000',
+                    strokeThickness: 6
+                }).setOrigin(0.5).setDepth(201);
+
+                const minutes = Math.floor(this.gameTime / 60000);
+                const seconds = Math.floor((this.gameTime % 60000) / 1000);
+
+                this.add.text(400, 280, `생존 시간: ${minutes}분 ${seconds}초`, {
+                    fontSize: '28px',
+                    fill: '#fff',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                this.add.text(400, 320, `처치한 몬스터: ${this.killCount}`, {
+                    fontSize: '28px',
+                    fill: '#ff6b6b',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                this.add.text(400, 360, `최종 레벨: ${this.playerLevel}`, {
+                    fontSize: '24px',
+                    fill: '#ffd700',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                // Stats summary
+                this.add.text(400, 410,
+                    `화살: ${this.arrowCount}발 | 속도: ${Math.round(this.speedMultiplier * 100)}% | HP: ${CONFIG.PLAYER_HP + this.maxHpBonus}`, {
+                    fontSize: '16px',
+                    fill: '#aaa',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                const restartBtn = this.add.text(400, 480, '🔄 다시 시작', {
+                    fontSize: '32px',
+                    fill: '#4169e1',
+                    backgroundColor: '#1a1a2e',
+                    padding: { x: 30, y: 15 }
+                }).setOrigin(0.5).setDepth(201).setInteractive();
+
+                restartBtn.on('pointerover', () => restartBtn.setScale(1.1));
+                restartBtn.on('pointerout', () => restartBtn.setScale(1));
+                restartBtn.on('pointerdown', () => this.scene.restart());
+            }
+
+            victory() {
+                this.isVictory = true;
+                this.physics.pause();
+
+                const overlay = this.add.rectangle(400, 300, 800, 600, 0x000000, 0.7);
+                overlay.setDepth(200);
+
+                this.add.text(400, 160, '🏆 VICTORY! 🏆', {
+                    fontSize: '64px',
+                    fill: '#ffd700',
+                    fontStyle: 'bold',
+                    stroke: '#000',
+                    strokeThickness: 6
+                }).setOrigin(0.5).setDepth(201);
+
+                for (let i = 0; i < 20; i++) {
+                    this.time.delayedCall(i * 100, () => {
+                        const x = Phaser.Math.Between(100, 700);
+                        const confetti = this.add.text(x, 0,
+                            ['🎉', '⭐', '✨', '🎊'][Phaser.Math.Between(0, 3)],
+                            { fontSize: '32px' }
+                        ).setDepth(202);
+
+                        this.tweens.add({
+                            targets: confetti,
+                            y: 650,
+                            x: x + Phaser.Math.Between(-100, 100),
+                            rotation: Math.PI * 2,
+                            duration: 2000,
+                            onComplete: () => confetti.destroy()
+                        });
+                    });
+                }
+
+                this.add.text(400, 250, `5분 생존 완료!`, {
+                    fontSize: '32px',
+                    fill: '#fff',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                this.add.text(400, 300, `처치한 몬스터: ${this.killCount}`, {
+                    fontSize: '28px',
+                    fill: '#ff6b6b',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                this.add.text(400, 340, `최종 레벨: ${this.playerLevel}`, {
+                    fontSize: '24px',
+                    fill: '#ffd700',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                this.add.text(400, 390,
+                    `화살: ${this.arrowCount}발 | 속도: ${Math.round(this.speedMultiplier * 100)}% | HP: ${CONFIG.PLAYER_HP + this.maxHpBonus}`, {
+                    fontSize: '16px',
+                    fill: '#aaa',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                const hpPercent = Math.floor((this.player.hp / (CONFIG.PLAYER_HP + this.maxHpBonus)) * 100);
+                this.add.text(400, 430, `남은 HP: ${hpPercent}%`, {
+                    fontSize: '24px',
+                    fill: '#44ff44',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5).setDepth(201);
+
+                const restartBtn = this.add.text(400, 510, '🔄 다시 도전', {
+                    fontSize: '32px',
+                    fill: '#ffd700',
+                    backgroundColor: '#1a1a2e',
+                    padding: { x: 30, y: 15 }
+                }).setOrigin(0.5).setDepth(201).setInteractive();
+
+                restartBtn.on('pointerover', () => restartBtn.setScale(1.1));
+                restartBtn.on('pointerout', () => restartBtn.setScale(1));
+                restartBtn.on('pointerdown', () => this.scene.restart());
+            }
+        }
+
+        const config = {
+            type: Phaser.AUTO,
+            width: 800,
+            height: 600,
+            parent: 'game-container',
+            backgroundColor: '#1a1a2e',
+            physics: {
+                default: 'arcade',
+                arcade: {
+                    debug: false
+                }
+            },
+            scene: MainScene
+        };
+
+        const game = new Phaser.Game(config);
+    </script>
+</body>
+
+</html>
